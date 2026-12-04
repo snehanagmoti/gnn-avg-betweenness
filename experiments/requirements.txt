@@ -1,0 +1,5 @@
+# Extra packages for the experiment scripts (on top of ../requirements.txt)
+lightgbm
+scikit-learn
+matplotlib
+rdata

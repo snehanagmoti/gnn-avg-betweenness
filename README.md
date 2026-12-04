@@ -49,7 +49,12 @@ v3/
   evaluate.py         evaluates the saved final models
   METRICS.md          metric definitions with a worked example
   results/            final models (final_ba__s0-4.pt, final_paper__s0-2.pt) and their results
+experiments/          NOT needed to understand the method: the research scripts behind every
+                      comparison on the slides (version 2 baselines, ablations, anomaly detection,
+                      timing, big graphs) and experiments/run_all.py to re-run all of them
 ```
+
+**Study `src/` and `v3/` only.** Everything in `experiments/` is there to reproduce the comparison tables; see `experiments/README.md`.
 
 ## Run
 
@@ -62,3 +67,10 @@ python v3/train.py paper       # retrain on the paper-style dataset, 3 seeds
 ```
 
 The first run builds the graph records (exact reductions + clues) and caches them in `v3/cache/`.
+
+**Reproduce every result in the presentation** (version 2 baselines, ablations, per-type tables, …):
+
+```bash
+pip install -r experiments/requirements.txt
+python experiments/run_all.py        # all steps in order; several hours
+```
