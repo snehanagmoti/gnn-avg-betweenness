@@ -1,10 +1,11 @@
 """
-Node and edge input features.
+Distance matrix, node features and the classic edge clues.
 
-Node features (per node, standardized within each graph so they transfer to unseen graphs):
-    log-degree, clustering, closeness, core number
-The 9 "old" edge clues (per candidate edge, standardized within each graph):
-    dist, common_neighbors, jaccard, adamic_adar, closeness_gap, closeness_minmax, degree_minmax
+Node features (4 per node): log-degree, clustering, closeness, core number.
+Classic clues (9 per candidate edge): distance, common neighbours, Jaccard,
+Adamic-Adar, closeness gap, closeness min/max, degree min/max.
+Everything is standardised within its own graph, so values mean the same thing
+on graphs the model has not seen.
 """
 import networkx as nx
 import numpy as np
@@ -18,12 +19,13 @@ def _standardize(x: np.ndarray) -> np.ndarray:
 
 
 def distance_matrix(G: nx.Graph) -> np.ndarray:
+    """Hop distance between every pair of nodes (BFS from each node)."""
     A = nx.to_scipy_sparse_array(G, nodelist=range(G.number_of_nodes()))
     return shortest_path(A, unweighted=True, directed=False)
 
 
 def node_features(G: nx.Graph, D=None) -> np.ndarray:
-    """(n, 4) float32: log-degree, clustering, closeness, core number, each standardized in the graph."""
+    """(n, 4) array: log-degree, clustering, closeness, core number."""
     n = G.number_of_nodes()
     nodes = range(n)
     if D is None:
@@ -35,7 +37,7 @@ def node_features(G: nx.Graph, D=None) -> np.ndarray:
 
 
 def edge_features(G: nx.Graph, missing_edges: np.ndarray, feature_set, D=None) -> np.ndarray:
-    """Return an (E, d) float32 matrix of hand-made features for the candidate edges (d may be 0)."""
+    """(E, d) array with the requested classic clues for the candidate edges."""
     E = len(missing_edges)
     if not feature_set:
         return np.zeros((E, 0), dtype=np.float32)
@@ -65,6 +67,6 @@ def edge_features(G: nx.Graph, missing_edges: np.ndarray, feature_set, D=None) -
         elif name == "degree_minmax":
             cols += [np.log1p(np.minimum(deg[u], deg[v])), np.log1p(np.maximum(deg[u], deg[v]))]
         else:
-            raise ValueError(f"Unknown edge feature: {name}")
+            raise ValueError(f"unknown edge feature: {name}")
     X = np.stack([_standardize(c) for c in cols], axis=1)
     return X.astype(np.float32)

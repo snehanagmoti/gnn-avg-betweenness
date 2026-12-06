@@ -1,8 +1,9 @@
 """
-Model building blocks for version 3 (plain PyTorch, no torch_geometric needed):
-  GraphSAGE (mean aggregator, 3 layers) -> 64 numbers per node
-  mlp       -> the head that turns the 152-number edge vector into one score
-  mean_adjacency -> row-normalised adjacency, so (A_mean @ h)[v] = mean of v's neighbours
+Network pieces, written in plain PyTorch (no graph library needed).
+
+  GraphSAGE        mean-aggregator encoder, one vector per node
+  mlp              the head that turns an edge vector into a score
+  mean_adjacency   row-normalised adjacency: (A_mean @ h)[v] is the mean over v's neighbours
 """
 import torch
 import torch.nn as nn
@@ -10,7 +11,7 @@ import torch.nn.functional as F
 
 
 class SAGELayer(nn.Module):
-    """h_v' = W . CONCAT(h_v, mean_{u in N(v)} h_u)   (paper eqs. 1-2)"""
+    """h_v' = W [h_v , mean of h_u over the neighbours u of v]   (Hamilton et al., 2017)"""
 
     def __init__(self, in_dim, out_dim):
         super().__init__()
@@ -21,12 +22,13 @@ class SAGELayer(nn.Module):
 
 
 class GraphSAGE(nn.Module):
-    def __init__(self, in_dim, hidden_dim, num_layers, dropout, normalize=False):
+    """Stack of SAGE layers; LeakyReLU and dropout between layers, none after the last."""
+
+    def __init__(self, in_dim, hidden_dim, num_layers, dropout):
         super().__init__()
         dims = [in_dim] + [hidden_dim] * num_layers
         self.layers = nn.ModuleList(SAGELayer(dims[i], dims[i + 1]) for i in range(num_layers))
         self.dropout = dropout
-        self.normalize = normalize
 
     def forward(self, x, adj_mean):
         h = x
@@ -35,10 +37,11 @@ class GraphSAGE(nn.Module):
             if i < len(self.layers) - 1:
                 h = F.leaky_relu(h, 0.1)
                 h = F.dropout(h, self.dropout, self.training)
-        return F.normalize(h, dim=1) if self.normalize else h
+        return h
 
 
 def mlp(in_dim, hidden_dim, out_dim, num_layers, dropout):
+    """num_layers hidden layers (Linear, LeakyReLU, Dropout), then a plain Linear output."""
     layers, d = [], in_dim
     for _ in range(num_layers):
         layers += [nn.Linear(d, hidden_dim), nn.LeakyReLU(0.1), nn.Dropout(dropout)]
@@ -48,7 +51,7 @@ def mlp(in_dim, hidden_dim, out_dim, num_layers, dropout):
 
 
 def mean_adjacency(edges, num_nodes):
-    """Row-normalised adjacency matrix: (A_mean @ h)[v] = mean of v's neighbours' h."""
+    """Dense adjacency matrix with each row divided by the node's degree."""
     A = torch.zeros(num_nodes, num_nodes)
     e = torch.as_tensor(edges, dtype=torch.long)
     A[e[:, 0], e[:, 1]] = 1.0

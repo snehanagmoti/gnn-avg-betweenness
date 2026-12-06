@@ -1,33 +1,32 @@
 """
-Evaluate the saved final version 3 models (no training).
+Evaluates the saved final models without retraining.
 
-    python v3/evaluate.py ba       # v3/results/final_ba__s0..4.pt on 4 original + 50 new BA-200 test graphs
-    python v3/evaluate.py paper    # v3/results/final_paper__s0..2.pt on the 48 paper-style test graphs, per type
+    python v3/evaluate.py ba       # final_ba__s0..4.pt on the 4 original + 50 new BA-200 test graphs
+    python v3/evaluate.py paper    # final_paper__s0..2.pt on the paper-style test graphs, per graph type
 
-Metrics: mAP@k, NDCG@k, top-50 overlap, rec10@100, kneed10 and mAP after the exact check of the
-top 100 (ex100). Each is averaged over test graphs, then over the saved models (seeds).
-Writes v3/results/final_<dataset>.json.
+Each metric is averaged over the test graphs and then over the saved models (one per seed).
+See v3/METRICS.md for what the printed columns mean.  Results go to v3/results/final_<dataset>.json.
 """
 import glob
 import json
 import os
 import sys
 
-import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import RESULTS, base_records, eval_many, extra_records, fmt     # noqa: E402
-from train import Net, by_type, mean_of, predict, tensors                   # noqa: E402
+from common import RESULTS, base_records, eval_many, extra_records, fmt  # noqa: E402
+from train import Net, by_type, mean_of, predict, tensors  # noqa: E402
 
 
 def models(name):
+    """All saved models of one training run (one file per seed)."""
     paths = sorted(glob.glob(os.path.join(RESULTS, f"{name}__s*.pt")))
     assert paths, f"no saved models {name}__s*.pt in {RESULTS}"
     out = []
     for p in paths:
         m = Net()
-        m.load_state_dict(torch.load(p))
+        m.load_state_dict(torch.load(p, map_location="cpu"))
         out.append(m)
     return out
 

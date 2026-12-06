@@ -1,5 +1,6 @@
 """
-Paper-style dataset (base paper, Table 1) with our exact average-betweenness labels.
+Paper-style dataset: the graph mix of the base paper's Table 1, labelled with our exact
+average-betweenness reductions.
   BA   100 graphs: n in {165,180,190,200}, m in {3,4,5,6}
   ER   100 graphs: n in {165,180,190,200}, p in [0.03, 0.0648]  (resampled until connected)
   Tree  30 graphs: full k-ary trees, n in {180,190,200,210,220} x k in {3,...,8}
@@ -13,13 +14,14 @@ import networkx as nx
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import record                                  # noqa: E402
-from src.graph_generation import generate_er_graph         # noqa: E402
+from common import record  # noqa: E402
+from src.graph_generation import generate_er_graph  # noqa: E402
 
 SIZES = [165, 180, 190, 200]
 
 
 def spec():
+    """Fixed list of graph settings (type, size, seed) and their train/val/test split."""
     rng = np.random.default_rng(2026)
     out = []
     for _ in range(100):
@@ -40,7 +42,7 @@ def spec():
     return out
 
 
-def graph_of(s):
+def make_graph(s):
     if s["type"] == "ba":
         return nx.barabasi_albert_graph(s["n"], s["m"], seed=s["seed"])
     if s["type"] == "er":
@@ -54,14 +56,14 @@ def load():
     """All 240 graphs as records, each tagged with its type and split."""
     recs = []
     for i, s in enumerate(spec()):
-        r = record(f"paper_{i:04d}", nx.convert_node_labels_to_integers(graph_of(s)))
+        r = record(f"paper_{i:04d}", nx.convert_node_labels_to_integers(make_graph(s)))
         r["type"], r["split"] = s["type"], s["split"]
         recs.append(r)
     return recs
 
 
 def extra_trees_paths():
-    """Extra TRAINING trees and paths whose sizes are not used by the paper-style val/test graphs."""
+    """Extra training trees and paths, with sizes that do not occur in the validation and test graphs."""
     sp = []
     for n in range(150, 265, 5):
         if n not in (180, 190, 200, 210, 220):
@@ -71,7 +73,7 @@ def extra_trees_paths():
     recs = []
     for s in sp:
         key = "_".join(str(s[k]) for k in sorted(s))
-        r = record(f"pextra_{key}", nx.convert_node_labels_to_integers(graph_of(s)))
+        r = record(f"pextra_{key}", nx.convert_node_labels_to_integers(make_graph(s)))
         r["type"], r["split"] = s["type"], "train"
         recs.append(r)
     return recs

@@ -1,6 +1,4 @@
-"""
-Loading the 20 original BA-200 graphs in data/ (graph_XXX.npz + meta.json).
-"""
+"""Loads the 20 original BA-200 graphs stored in data/ (graph_XXX.npz + meta.json)."""
 import json
 import os
 
@@ -14,7 +12,7 @@ def load_meta(data_dir):
 
 
 def load_graph(data_dir, graph_id):
-    """Return a dict with numpy arrays + a networkx graph."""
+    """One stored graph: the networkx graph plus its saved arrays."""
     z = np.load(os.path.join(data_dir, f"graph_{graph_id:03d}.npz"))
     G = nx.Graph()
     G.add_nodes_from(range(int(z["num_nodes"])))

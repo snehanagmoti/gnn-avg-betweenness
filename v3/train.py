@@ -1,11 +1,12 @@
 """
-Train the version 3 model: GraphSAGE (3 layers, width 64) + MLP head -> one score per candidate edge.
+Trains the final model: a GraphSAGE encoder (3 layers, width 64) and an MLP head that
+gives one score per candidate edge.
 
-    python v3/train.py ba       # 14 + 300 BA-200 graphs; test: 4 original + 50 new BA-200 graphs
-    python v3/train.py paper    # paper-style dataset + extra trees/paths; test: 48 graphs, per type
+    python v3/train.py ba       # 14 + 300 BA-200 graphs; tested on 4 original + 50 new BA-200 graphs
+    python v3/train.py paper    # paper-style dataset (BA, ER, trees, paths); results per graph type
 
 Options: --seeds 0 1 2 3 4   --epochs 150   --name final_ba
-Saves v3/results/<name>__s<seed>.pt and v3/results/<name>.json.
+Writes v3/results/<name>__s<seed>.pt (one model per seed) and v3/results/<name>.json.
 """
 import argparse
 import copy
@@ -14,32 +15,38 @@ import os
 import sys
 import time
 
-import networkx as nx
 import numpy as np
 import torch
 import torch.nn as nn
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import (RESULTS, base_records, clues, eval_many, extra_records, fmt, grades,  # noqa: E402
-                    target)
-from src.features import node_features                      # noqa: E402
-from src.model import GraphSAGE, mean_adjacency, mlp        # noqa: E402
+                    graph_of, target)
+from src.features import node_features  # noqa: E402
+from src.model import GraphSAGE, mean_adjacency, mlp  # noqa: E402
 
 torch.set_num_threads(1)
 OPT = dict(hidden=64, weight_top=2.0, graphs_per_epoch=40, epochs=150, patience=25,
            lr=0.003, neg=4000, batch=500, n_extra=300)
 
 
+def model_inputs(G, E, edge_clues):
+    """What the network reads for one graph: node features, mean adjacency, candidate edges, clues."""
+    edges = np.array(G.edges(), dtype=np.int64).reshape(-1, 2)
+    return dict(x=torch.tensor(node_features(G)), adj=mean_adjacency(edges, G.number_of_nodes()),
+                E=torch.tensor(E), ef=torch.tensor(edge_clues))
+
+
 def tensors(r):
-    """Everything the model needs for one graph."""
-    G = nx.Graph(); G.add_nodes_from(range(int(r["n"]))); G.add_edges_from(r["edges"].tolist())
-    return dict(x=torch.tensor(node_features(G)), adj=mean_adjacency(r["edges"], int(r["n"])),
-                E=torch.tensor(r["E"]), ef=torch.tensor(clues(r)),
-                y=torch.tensor(target(r["red"]), dtype=torch.float32), grade=grades(r["red"]), red=r["red"])
+    """model_inputs plus the labels used for training and evaluation."""
+    t = model_inputs(graph_of(r), r["E"], clues(r))
+    t.update(y=torch.tensor(target(r["red"]), dtype=torch.float32), grade=grades(r["red"]), red=r["red"])
+    return t
 
 
 class Net(nn.Module):
-    """Edge (u, v) -> [h_u + h_v (64), |h_u - h_v| (64), 24 clues] = 152 numbers -> head -> score."""
+    """Edge (u, v) -> [h_u + h_v, |h_u - h_v|, 24 clues] (152 numbers) -> MLP -> score.
+    The sum and the absolute difference make (u, v) and (v, u) give the same score."""
 
     def __init__(self, in_dim=4, ef_dim=24, hidden=64):
         super().__init__()
@@ -60,8 +67,9 @@ def predict(model, t):
 
 
 def fit(tr, va, seed, opt):
-    """Weighted-MSE training with early stopping on the validation mean of mAP@10 and mAP@50."""
-    torch.manual_seed(seed); rng = np.random.default_rng(seed)
+    """Weighted squared error, Adam, early stopping on the validation mean of mAP@10 and mAP@50."""
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
     model = Net(tr[0]["x"].shape[1], tr[0]["ef"].shape[1], hidden=opt["hidden"])
     optim = torch.optim.Adam(model.parameters(), lr=opt["lr"])
     best, best_state, bad = -1, None, 0
@@ -69,14 +77,16 @@ def fit(tr, va, seed, opt):
         model.train()
         for gi in rng.choice(len(tr), min(opt["graphs_per_epoch"], len(tr)), replace=False):
             t = tr[gi]
-            pos = np.nonzero(t["grade"] >= 1)[0]                   # all top-10% edges ...
-            rest = np.nonzero(t["grade"] == 0)[0]                  # ... + 4,000 random others
+            pos = np.nonzero(t["grade"] >= 1)[0]                   # every top-10% edge
+            rest = np.nonzero(t["grade"] == 0)[0]                  # plus 4,000 random others
             idx = rng.permutation(np.concatenate([pos, rng.choice(rest, min(opt["neg"], len(rest)), replace=False)]))
             for b0 in range(0, len(idx), opt["batch"]):
                 b = torch.tensor(idx[b0:b0 + opt["batch"]])
                 w = 1 + opt["weight_top"] * torch.tensor(t["grade"][b.numpy()], dtype=torch.float32)
                 loss = (w * (model(t, b) - t["y"][b]) ** 2).mean()
-                optim.zero_grad(); loss.backward(); optim.step()
+                optim.zero_grad()
+                loss.backward()
+                optim.step()
         m = eval_many([predict(model, t) for t in va], [t["red"] for t in va], ks=(10, 50))
         v = (m["map10"] + m["map50"]) / 2
         if v > best:
@@ -90,6 +100,7 @@ def fit(tr, va, seed, opt):
 
 
 def by_type(scores, recs):
+    """Metrics per graph type (paper-style dataset)."""
     out = {}
     for t in ("ba", "er", "tree", "path", "all"):
         idx = [i for i, r in enumerate(recs) if t == "all" or r["type"] == t]
@@ -99,6 +110,7 @@ def by_type(scores, recs):
 
 
 def run_ba(name, seeds, opt):
+    """Train on 14 original + 300 extra BA-200 graphs, test on 4 original + 50 new ones."""
     base = base_records()
     tr = [tensors(r) for r in base[:14] + extra_records(opt["n_extra"])]
     va, te = [tensors(r) for r in base[14:16]], [tensors(r) for r in base[16:20]]
@@ -114,6 +126,7 @@ def run_ba(name, seeds, opt):
 
 
 def run_paper(name, seeds, opt):
+    """Train and test on the paper-style dataset (see paper_data.py)."""
     import paper_data
     recs = paper_data.load()
     tr = [tensors(r) for r in [r for r in recs if r["split"] == "train"] + paper_data.extra_trees_paths()]
@@ -130,6 +143,7 @@ def run_paper(name, seeds, opt):
 
 
 def mean_of(runs):
+    """Average the metrics of several runs (seeds)."""
     keys = [k for k in runs[0] if isinstance(runs[0][k], dict)]
     return {g: {k: float(np.mean([r[g][k] for r in runs])) for k in runs[0][g]} for g in keys}
 
